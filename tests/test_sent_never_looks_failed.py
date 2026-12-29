@@ -375,7 +375,7 @@ def test_force_keeps_limits_and_addresses_when_not_given(
             mail=MailConfig(tenant_id=GUID, client_id=GUID,
                             sender="noreply@example.com", auth="certificate"),
             allow=AllowConfig(domains=("example.com",),
-                              addresses=("vip@partner.example.com",)),
+                              addresses=("vip@contoso.com",)),
             limits=LimitsConfig(max_recipients=2, daily_max=7, max_attach_mb=1),
             paths=PathsConfig(audit=tmp_path / "logs" / "sent.jsonl",
                               state_dir=tmp_path / "state"),
@@ -388,7 +388,7 @@ def test_force_keeps_limits_and_addresses_when_not_given(
 
     reloaded = load_config(path)
     assert reloaded.limits == LimitsConfig(max_recipients=2, daily_max=7, max_attach_mb=1)
-    assert reloaded.allow.addresses == ("vip@partner.example.com",)
+    assert reloaded.allow.addresses == ("vip@contoso.com",)
     assert reloaded.allow.domains == ("example.com",)
 
 
@@ -403,7 +403,7 @@ def test_force_flag_domains_replace_domains_and_keep_addresses(
             mail=MailConfig(tenant_id=GUID, client_id=GUID,
                             sender="noreply@example.com", auth="certificate"),
             allow=AllowConfig(domains=("old.example",),
-                              addresses=("vip@partner.example.com",)),
+                              addresses=("vip@contoso.com",)),
             limits=LimitsConfig(),
             paths=PathsConfig(audit=tmp_path / "logs" / "sent.jsonl",
                               state_dir=tmp_path / "state"),
@@ -416,7 +416,7 @@ def test_force_flag_domains_replace_domains_and_keep_addresses(
 
     reloaded = load_config(path)
     assert reloaded.allow.domains == ("new.example",)
-    assert reloaded.allow.addresses == ("vip@partner.example.com",)
+    assert reloaded.allow.addresses == ("vip@contoso.com",)
 
 
 def test_setup_without_previous_config_still_fails_closed(
