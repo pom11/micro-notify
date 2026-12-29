@@ -11,6 +11,26 @@ tap formula pins by `sha256` (see `packaging/README.md`).
 ### Added
 
 - CI: `pytest` on Ubuntu and macOS for every pull request and push to `main`.
+- Send-path pre-flight check of `[paths] audit` and `[paths] state_dir`:
+  a directory that cannot accept a write is an exit-2 refusal before anything
+  is sent. Concurrent sends now serialise the daily counter through
+  `<state_dir>/counter.json.lock`, so simultaneous finishes never lose an
+  increment.
+
+### Fixed
+
+- A message that was already sent can no longer make the command fail: when
+  the audit append or the daily-counter write breaks after a successful send,
+  `mnotify` prints `WARNING: the message WAS SENT — do not retry it` on
+  stderr and exits 0. Before, the uncaught `OSError` exited 1, and callers
+  that retry on non-zero sent the message twice.
+- `mnotify admin` probes no longer read a failed `az` command that printed
+  `[]` as an empty answer: the exit code is checked before stdout, so a
+  failed application lookup stops with an error instead of letting
+  `bootstrap` register a second application.
+- `mnotify setup --force` keeps the previous `[limits]` and
+  `[allow] addresses` unless a flag replaces them; `--allow-domain` replaces
+  the domains only. Before, `--force` silently reset both.
 
 ### Removed
 
