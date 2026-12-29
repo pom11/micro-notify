@@ -18,11 +18,18 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Sequence
+from pathlib import Path
+from typing import Iterator, Sequence
 
-from . import EXIT_DAILY_CAP, EXIT_GUARD, EXIT_OK
+try:  # POSIX advisory locking (macOS and Linux); absent on Windows.
+    import fcntl
+except ImportError:  # pragma: no cover - Windows has no fcntl (see README: unverified)
+    fcntl = None  # type: ignore[assignment]
+
+from . import EXIT_DAILY_CAP, EXIT_GUARD, EXIT_OK, UsageError
 from .config import Config
 
 # Verdict statuses (design §3.3 / §4 outcome vocabulary).
@@ -198,7 +205,23 @@ def record_send(config: Config) -> int:
     counter is keyed by UTC date, so the first write of a new day restarts at
     1 (design §3.3: rollover at midnight UTC). Written atomically with mode
     0600 so a crash mid-write cannot leave a half-written counter.
+
+    The read and the write happen under an exclusive ``flock`` on
+    ``<counter>.lock`` (same directory, mode 0600), so two sends finishing at
+    the same moment cannot both read the old count and each write old+1 —
+    without the lock the second writer silently loses the first's increment.
+    Callers may see an :class:`OSError` when the state directory is not
+    writable; after a send has gone out, commands turn that into a warning
+    rather than a failure (see ``commands.guarded_bookkeeping``).
     """
+    path = config.paths.counter_file
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with _counter_lock(path):
+        return _record_send_locked(config)
+
+
+def _record_send_locked(config: Config) -> int:
+    """The read-modify-write of :func:`record_send`, lock already held."""
     today = utc_today()
     try:
         used = _counter_state(config, today)
@@ -206,7 +229,6 @@ def record_send(config: Config) -> int:
         used = 0  # a corrupt counter is replaced by a fresh, correct one
     count = used + 1
     path = config.paths.counter_file
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = path.with_name(path.name + ".tmp")
     payload = json.dumps({"date": today, "count": count})
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -226,6 +248,54 @@ def record_send(config: Config) -> int:
     return count
 
 
+@contextmanager
+def _counter_lock(path: Path) -> Iterator[None]:
+    """Exclusive advisory lock serialising the counter's read and write.
+
+    ``flock`` on a sibling lock file (not on the counter itself) so the
+    atomic ``os.replace`` of the counter can keep swapping the data file
+    freely. POSIX-only (macOS and Linux are the product's verified
+    platforms); without ``fcntl`` the write stays atomic but unsynchronised,
+    which is the pre-existing behaviour on an unverified platform.
+    """
+    if fcntl is None:  # pragma: no cover - no fcntl off POSIX
+        yield
+        return
+    lock_path = path.with_name(path.name + ".lock")
+    fd = os.open(str(lock_path), os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def ensure_writable(path: Path, *, label: str) -> None:
+    """Check pre-send that ``path`` can accept a write; refuse before the POST.
+
+    Creates the parent directory, and probes with a short-lived file so
+    read-only mounts, shadowing directories and permission slips surface
+    while nothing has been sent yet. Raises :class:`UsageError` (exit 2)
+    naming the config knob and the path — never an exception that could be
+    mistaken for a send failure, because no send has happened.
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if path.exists() and not path.is_file():
+            raise OSError(f"{path} exists and is not a regular file")
+        probe = path.with_name(f".{path.name}.wcheck.{os.getpid()}")
+        fd = os.open(str(probe), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.close(fd)
+        probe.unlink()
+    except OSError as exc:
+        detail = exc.strerror or str(exc)
+        raise UsageError(
+            f"{label} is not writable: {path} ({type(exc).__name__}: {detail}) "
+            "— nothing was sent (fix the directory or its permissions)"
+        ) from exc
+
+
 __all__ = [
     "BYTES_PER_MB",
     "CAP_REACHED",
@@ -234,6 +304,7 @@ __all__ = [
     "Attachment",
     "Verdict",
     "check",
+    "ensure_writable",
     "record_send",
     "utc_today",
 ]

@@ -297,12 +297,16 @@ def test_counter_resets_on_a_new_utc_date(config: Config, frozen_today: str) -> 
 def test_record_send_writes_atomically_leaving_no_temp_file(
     config: Config, frozen_today: str
 ) -> None:
-    """Atomic write evidence: only counter.json remains, parseable, 0600 mode."""
+    """Atomic write evidence: no .tmp litter; counter.json 0600 and parseable.
+
+    The persistent ``counter.json.lock`` sibling is the serialisation lock
+    (flock held across read+write); it is meant to survive, unlike a tmp file.
+    """
     record_send(config)
     record_send(config)
 
     leftovers = [p.name for p in config.paths.state_dir.iterdir()]
-    assert leftovers == ["counter.json"]
+    assert sorted(leftovers) == ["counter.json", "counter.json.lock"]
     assert json.loads(config.paths.counter_file.read_text(encoding="utf-8"))["count"] == 2
     mode = config.paths.counter_file.stat().st_mode & 0o777
     assert mode == 0o600

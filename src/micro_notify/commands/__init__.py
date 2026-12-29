@@ -22,7 +22,7 @@ import argparse
 import json
 import sys
 from types import ModuleType
-from typing import Any
+from typing import Any, Callable
 
 from .. import EXIT_USAGE, NotImplementedYet, UsageError
 
@@ -54,6 +54,30 @@ def emit_error(args: argparse.Namespace, message: str, exit_code: int = EXIT_USA
     else:
         print(f"mnotify: {message}", file=sys.stderr)
     return exit_code
+
+
+def guarded_bookkeeping(label: str, path: object, action: Callable[[], object]) -> None:
+    """Run a post-send bookkeeping write; a failure is a warning, never a failure.
+
+    The message is already on the wire when commands reach this point. An
+    unwritable audit log or daily counter must not turn a delivered send into
+    a non-zero exit: callers that retry on non-zero would double-send, and
+    the recipient would get the message twice. So an :class:`OSError` here
+    prints one clear WARNING on stderr (stdout's success document, machine or
+    human, stays intact) and the command keeps its exit 0.
+
+    Anything that can be checked *before* the send is checked there instead —
+    see :func:`micro_notify.guard.ensure_writable`.
+    """
+    try:
+        action()
+    except OSError as exc:
+        print(
+            f"mnotify: WARNING: the message WAS SENT — do not retry it; "
+            f"{label} could not be written at {path} "
+            f"({type(exc).__name__}: {exc.strerror or exc}).",
+            file=sys.stderr,
+        )
 
 
 def read_text_argument(
@@ -109,6 +133,7 @@ __all__ = [
     "COMMAND_MODULES",
     "emit_error",
     "error_payload",
+    "guarded_bookkeeping",
     "not_implemented",
     "print_json",
     "read_text_argument",

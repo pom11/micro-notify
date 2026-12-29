@@ -276,7 +276,7 @@ def run(args: argparse.Namespace) -> int:
     if path.exists() and not args.force:
         raise UsageError(
             f"config file already exists: {path} (re-run with --force to overwrite; "
-            "[paths] and Teams targets are preserved)"
+            "[paths], [allow], [limits] and Teams targets are preserved)"
         )
     previous = _previous_config(path)
 
@@ -337,6 +337,13 @@ def run(args: argparse.Namespace) -> int:
     # --- write the config last: every value in it has been validated ----------
     paths = previous.paths if previous is not None else PathsConfig()
     targets: tuple[TeamTarget, ...] = previous.teams_targets if previous is not None else ()
+    # [allow] and [limits] follow the same rule: a value survives --force
+    # unless this command's own flags replace it. setup has no address or
+    # limits flags, so previous addresses and limits always carry across;
+    # --allow-domain is a decision about domains, so it replaces domains only.
+    # (Same carry as the admin bootstrap's own config rewrites.)
+    previous_allow = previous.allow if previous is not None else AllowConfig()
+    previous_limits = previous.limits if previous is not None else LimitsConfig()
     config = Config(
         mail=MailConfig(
             tenant_id=tenant_id,
@@ -345,8 +352,11 @@ def run(args: argparse.Namespace) -> int:
             auth=auth,
             default_reply_to=reply_to,
         ),
-        allow=AllowConfig(domains=domains),
-        limits=LimitsConfig(),
+        allow=AllowConfig(
+            domains=domains if args.allow_domain is not None else previous_allow.domains,
+            addresses=previous_allow.addresses,
+        ),
+        limits=previous_limits,
         paths=paths,
         teams_targets=targets,
         source_path=path,

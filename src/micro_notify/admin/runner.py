@@ -446,16 +446,20 @@ def parse_json_result(result: Any, label: str) -> Any:
     stdout = getattr(result, "stdout", None) or ""
     stderr = getattr(result, "stderr", None) or ""
 
+    # Exit code first: a tool that fails while printing a well-formed answer
+    # (az can print "[]" on a failed list) must never be read as that answer.
+    # A failed read means "unknown", not "empty" — callers decide what an
+    # unknown costs, and none of them may take it for "not registered".
+    if returncode != 0:
+        raise CommandError(
+            f"'{label}' exited {returncode}{_quote(stderr)}"
+        )
     text = stdout.strip()
     if text:
         try:
             return json.loads(text)
         except (ValueError, TypeError):
             pass  # fall through to the shared failure wording below
-    if returncode != 0:
-        raise CommandError(
-            f"'{label}' exited {returncode}{_quote(stderr)}"
-        )
     raise CommandError(
         f"'{label}' did not print JSON{_quote(stderr)}"
     )
