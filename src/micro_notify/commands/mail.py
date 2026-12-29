@@ -39,7 +39,12 @@ from .. import guard as guard_module
 from ..config import load_config
 from ..graph import Attachment as GraphAttachment
 from ..graph import build_send_payload, send_mail
-from . import not_implemented, print_json, read_text_argument  # shared seam
+from . import (  # shared seam
+    guarded_bookkeeping,
+    not_implemented,
+    print_json,
+    read_text_argument,
+)
 
 NAME = "mail"
 BUILD_STEP = "3"
@@ -246,6 +251,17 @@ def run(args: argparse.Namespace) -> int:
     recipients = [*to, *cc, *bcc]
     machine = bool(getattr(args, "json", False))
 
+    # --- pre-flight: bookkeeping paths, checked while nothing is sent --------
+    # The audit line is written on every remaining branch, so it is checked
+    # first; the counter only matters for a real send. A path that cannot be
+    # written here exits 2 before the first socket — a refusal the caller may
+    # retry safely.
+    guard_module.ensure_writable(config.paths.audit, label="[paths] audit")
+    if not args.dry_run:
+        guard_module.ensure_writable(
+            config.paths.counter_file, label="[paths] state (daily counter)"
+        )
+
     # --- 3. dry-run stop (zero network calls, zero keychain reads) ----------
     if args.dry_run:
         # The payload carries no secret by construction: credentials are only ever
@@ -299,16 +315,28 @@ def run(args: argparse.Namespace) -> int:
     # for every valid delegated config the two values are already equal, because
     # graph.send_mail refuses a mismatch before the POST.
     sender = result.sender or config.mail.sender
-    guard_module.record_send(config)
-    _audit(
-        config,
-        outcome=audit_module.SENT,
-        recipients=recipients,
-        sender=sender,
-        subject=args.subject,
-        body=body,
-        attachments=sized,
-        request_id=result.request_id,
+    # The message is at Graph from here on: both writes below are bookkeeping,
+    # and neither may turn a delivered send into a non-zero exit (a caller
+    # that retries on non-zero would send it twice). Guarded — warning on
+    # stderr, exit stays 0.
+    guarded_bookkeeping(
+        "the daily counter",
+        config.paths.counter_file,
+        lambda: guard_module.record_send(config),
+    )
+    guarded_bookkeeping(
+        "the audit line",
+        config.paths.audit,
+        lambda: _audit(
+            config,
+            outcome=audit_module.SENT,
+            recipients=recipients,
+            sender=sender,
+            subject=args.subject,
+            body=body,
+            attachments=sized,
+            request_id=result.request_id,
+        ),
     )
     if machine:
         print_json(

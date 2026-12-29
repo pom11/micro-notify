@@ -53,7 +53,7 @@ from ..teams import (
     resolve_target,
     webhook_url,
 )
-from . import print_json, read_text_argument  # shared seam
+from . import guarded_bookkeeping, print_json, read_text_argument  # shared seam
 
 # D3 (chat targets) — appended as new lines so every import line above stays
 # byte-identical: this file is append-only for the delegated phase.
@@ -342,6 +342,13 @@ def _send(args: argparse.Namespace) -> int:
     )
     url_label = audit.mask_url(url)
 
+    # --- pre-flight: bookkeeping paths, checked while nothing is sent --------
+    guard.ensure_writable(config.paths.audit, label="[paths] audit")
+    if not args.dry_run:
+        guard.ensure_writable(
+            config.paths.counter_file, label="[paths] state (daily counter)"
+        )
+
     # --- dry-run stop (design §4: prints the payload, secrets masked, no HTTP) -
     if args.dry_run:
         _print_dry_run(target.kind, url_label, payload, args.to, json_mode=args.json)
@@ -370,15 +377,25 @@ def _send(args: argparse.Namespace) -> int:
             **_body_field(body_text),
         )
         raise
-    guard.record_send(config)
-    audit.record(
-        config,
-        channel=audit.CHANNEL_TEAMS,
-        outcome=audit.SENT,
-        recipients=[args.to] if target.kind == KIND_DM else (),
-        target=target.name,
-        title=args.title,
-        **_body_field(body_text),
+    # Bookkeeping only — the post is already delivered, so neither write may
+    # turn a delivered send into a non-zero exit (see guarded_bookkeeping).
+    guarded_bookkeeping(
+        "the daily counter",
+        config.paths.counter_file,
+        lambda: guard.record_send(config),
+    )
+    guarded_bookkeeping(
+        "the audit line",
+        config.paths.audit,
+        lambda: audit.record(
+            config,
+            channel=audit.CHANNEL_TEAMS,
+            outcome=audit.SENT,
+            recipients=[args.to] if target.kind == KIND_DM else (),
+            target=target.name,
+            title=args.title,
+            **_body_field(body_text),
+        ),
     )
     recipients = [args.to] if target.kind == KIND_DM else []
     if args.json:
@@ -573,6 +590,14 @@ def _send_chat(args: argparse.Namespace, config, target) -> int:
 
     payload = build_chat_payload(card, attachment_id=new_attachment_id())
 
+    # Pre-flight while nothing is sent yet; after the POST, bookkeeping only
+    # warns (see guarded_bookkeeping).
+    guard.ensure_writable(config.paths.audit, label="[paths] audit")
+    if not args.dry_run:
+        guard.ensure_writable(
+            config.paths.counter_file, label="[paths] state (daily counter)"
+        )
+
     if args.dry_run:
         _print_chat_dry_run(target, payload, json_mode=args.json)
         _audit_chat(config, args, target, audit.DRY_RUN, body_text)
@@ -583,8 +608,16 @@ def _send_chat(args: argparse.Namespace, config, target) -> int:
     except RemoteError:
         _audit_chat(config, args, target, audit.FAILED, body_text)
         raise
-    guard.record_send(config)
-    _audit_chat(config, args, target, audit.SENT, body_text)
+    guarded_bookkeeping(
+        "the daily counter",
+        config.paths.counter_file,
+        lambda: guard.record_send(config),
+    )
+    guarded_bookkeeping(
+        "the audit line",
+        config.paths.audit,
+        lambda: _audit_chat(config, args, target, audit.SENT, body_text),
+    )
     if args.json:
         print_json(
             {

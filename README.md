@@ -433,10 +433,11 @@ column is the exact thing to do, per code:
 | 3    | refused by a guardrail (allowlist, recipient count, attachment size) | the message names the recipient or limit. Add the domain: `mnotify setup --force --allow-domain <domain>`, re-passing every domain you already have (or re-run `mnotify admin bootstrap` with the extra `--allow-domain`; a bootstrap refuses to *finish* with an empty allowlist, and carries `[limits]` across). Shrink `--attach` totals or the recipient list against `[limits]` |
 | 4    | auth error (missing or unreadable secret — a keychain item, a secret file rejected on permissions, an absent file; token acquisition; an unreadable `roles` claim, or a readable one that names other roles but not `Mail.Send`) | app mode: re-run `mnotify setup --gen-cert` (or `--auth secret`); on the file backend, check the file exists with the mode rules above. An `AADSTS…` detail means tenant/client ID or the uploaded certificate — ADMIN-SETUP step 1. Delegated mode: nobody is signed in or the cache is dead — `mnotify login` (then `mnotify whoami` to confirm); `mnotify logout` first if the cache itself is unreadable |
 | 5    | remote error (Graph or webhook non-2xx; the message carries the request-id) | a Graph `HTTP 403` on mail almost always means **the sender is outside the Exchange scoped role** — the `exchange-scope` step of `mnotify admin bootstrap` (ADMIN-SETUP steps 2.1–2.4) is what binds the app to one mailbox; re-run it and re-check `Test-ServicePrincipalAuthorization`. A `401` is a credential problem — treat it as exit 4. Teams `404`/`410`: the workflow was deleted or rotated — recreate it and `mnotify teams targets add <name> --kind <kind>` |
-| 6    | daily cap reached (`limits.daily_max`)                              | stop retrying today — the counter is keyed by UTC date and rolls at midnight UTC. If the volume is real, raise `daily_max` in `[limits]` deliberately, and not by re-running `mnotify setup --force`, which resets it |
+| 6    | daily cap reached (`limits.daily_max`)                              | stop retrying today — the counter is keyed by UTC date and rolls at midnight UTC. If the volume is real, raise `daily_max` in `[limits]` deliberately, by editing the config: `mnotify setup` has no limits flag and never rewrites `[limits]` |
 
-`1` means an unexpected crash — a bug, never a documented outcome. An unwritable
-audit directory crashes that way, after the send. `130` is the shell convention
+`1` means an unexpected crash — a bug, never a documented outcome. An
+unwritable audit directory no longer crashes at all: before a send it refuses
+with exit 2, after one it warns and exits 0. `130` is the shell convention
 for Ctrl-C. A stub of a future command exits 2 and says so loudly; it never
 pretends to have sent something.
 
@@ -599,11 +600,12 @@ kind = "chat"                   # delegated mode; a chat id is config data, not 
 chat_id = "19:example@thread.v2"
 ```
 
-`mnotify setup` writes this file. `--force` rewrites it and keeps your
-`[teams.targets]` entries, and loses two things it does not mention: `[allow]`
-is rebuilt from the `--allow-domain` flags you re-pass, so `[allow] addresses`
-entries go away, and `[limits]` is rebuilt from the defaults, so a raised
-`daily_max` comes back as 200. Re-set both afterwards, by hand.
+`mnotify setup` writes this file. `--force` rewrites the `[mail]` fields from
+the flags you pass and keeps everything else: `[teams.targets]`, `[paths]`, a
+raised `[limits]`, and `[allow] addresses`. The one `[allow]` decision a flag
+makes is `--allow-domain`, which replaces the *domains* with the ones you
+pass; it never touches `[allow] addresses`, and setup has no `[limits]` flag,
+so `[limits]` always survives.
 
 Values that look like URLs are refused when `mnotify setup` takes them, in every
 field it fills. A file you edit yourself is not checked, so a webhook URL pasted
@@ -619,9 +621,15 @@ audit = "/var/log/mnotify/sent.jsonl"
 state_dir = "/var/lib/mnotify/state"
 ```
 
-Both must be absolute once `~` is expanded, and both directories must be
-writable at runtime — the audit log and the daily counter
-(`<state_dir>/counter.json`) are written on every attempt.
+Both must be absolute once `~` is expanded. Before a send is attempted they
+are also checked: a directory that cannot accept a write is an exit-2 refusal
+with nothing sent, safe to retry once fixed. The audit log and the daily
+counter (`<state_dir>/counter.json`) are written on every successful attempt;
+concurrent sends serialise on `<state_dir>/counter.json.lock`, so simultaneous
+finishes never lose an increment. If a write fails *after* a message is
+already sent, `mnotify` prints `WARNING: the message WAS SENT — do not retry
+it` on stderr and still exits 0: a non-zero exit would invite a retry and
+send the message twice.
 
 ## What is NOT supported
 
@@ -744,8 +752,8 @@ conversation address, and it sits in the config file.)
 **How do I rotate the certificate?**
 When Entra warns the credential is near expiry, re-run
 `mnotify setup --gen-cert --force` with the same `--tenant-id` / `--client-id` /
-`--sender` / `--allow-domain` values, and re-check `[limits]` and `[allow]
-addresses` afterwards — `--force` rebuilds both (or re-run `mnotify admin bootstrap`, which
+`--sender` / `--allow-domain` values — nothing to re-set afterwards: `--force`
+carries `[limits]` and `[allow] addresses` across (or re-run `mnotify admin bootstrap`, which
 reuses the existing pair while it is valid), upload the newly printed public
 certificate in Entra, verify the new thumbprint, then remove the old certificate.
 Keep the old one until a real `mnotify mail send` succeeds — Entra accepts several
@@ -780,11 +788,11 @@ entry. `mnotify config show` prints the effective `[allow]` list.
 | exit 5 with `HTTP 403`                      | the mailbox is outside the Exchange scoped role — ADMIN-SETUP.md steps 2–3 |
 | exit 6                                      | `limits.daily_max` spent today (UTC); the counter rolls at midnight UTC |
 | exit 4 in delegated mode, "no delegated sign-in cached" | `mnotify login` — the app-mode credential checks do not apply; a delegated send needs a signed-in person |
-| crash with `OSError` after a send           | the audit directory is not writable — fix `[paths] audit` or that directory's permissions, and check whether the send went out before retrying |
+| `WARNING: the message WAS SENT` on stderr   | the audit log or daily counter could not be written *after* a delivered send — do not retry, the message went out; fix `[paths] audit` / `state_dir` permissions (before a send, the same problem refuses with exit 2 and sends nothing) |
 | `doctor` `sender: fail`, signed-in UPN ≠ `[mail] sender` | exit 2 by design: a delegated send has no send-as-other. `mnotify logout` and sign in as the configured sender, or fix `[mail] sender` to the UPN |
 | `no recipient: pass --to ADDRESS`           | exit 2; `--to` is required for mail. `dm` targets need `--to <UPN>` too |
 | `unknown teams target '…'`                  | exit 2; `mnotify teams targets list` to see what exists             |
-| config already exists, rewrite refused      | expected without `--force`; re-run with it — Teams targets survive, `[limits]` and `[allow] addresses` do not |
+| config already exists, rewrite refused      | expected without `--force`; re-run with it — `[teams.targets]`, `[paths]`, `[limits]` and `[allow] addresses` all survive |
 
 `mnotify log --tail 20` shows what the tool already tried, including refusals. The
 admin-side failure table is in
