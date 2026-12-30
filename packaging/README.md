@@ -74,8 +74,8 @@ this repo were taken from PyPI's own sdists and digests.
 Run from a clean checkout of the repo you intend to release:
 
 ```bash
-python scripts/release.py 0.1.0                      # dry run: prints, writes nothing
-python scripts/release.py 0.1.0 --tap-dir ~/dev/homebrew-micro-notify
+python scripts/release.py 0.2.0                      # dry run: prints, writes nothing
+python scripts/release.py 0.2.0 --tap-dir ~/dev/homebrew-micro-notify
 ```
 
 The script:

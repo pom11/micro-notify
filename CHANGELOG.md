@@ -8,8 +8,20 @@ tap formula pins by `sha256` (see `packaging/README.md`).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
+First release that runs on Linux: the file secret backend from `main` ships
+in the tag, so `brew install` and the release tarball work on macOS
+(keychain, the default) and on Linux or in a container (file backend, named
+explicitly via `MICRO_NOTIFY_SECRETS=file`).
+
 ### Added
 
+- Linux / container file secret backend (`MICRO_NOTIFY_SECRETS=file` plus
+  `MICRO_NOTIFY_SECRETS_DIR`), fail-closed: one file per account, permission
+  checks on every read, atomic `0600` writes, no silent fallback to the
+  keychain (keychain remains the macOS default). Delegated mode runs on it
+  too; its token cache needs a writable secrets directory.
 - CI: `pytest` on Ubuntu and macOS for every pull request and push to `main`.
 - Send-path pre-flight check of `[paths] audit` and `[paths] state_dir`:
   a directory that cannot accept a write is an exit-2 refusal before anything
