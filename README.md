@@ -38,8 +38,7 @@ The honest limits, before you choose:
 - **Send-only.** Nothing reads an inbox, a Teams reply, or chat history (§2).
 - **You choose where secrets live** — the macOS keychain or a directory of files.
   On macOS the keychain is the default and needs no setup. On any other OS an
-  unset backend is a refusal (exit 2), not a guess. The released tag (`v0.1.0`)
-  has the keychain only, so a non-macOS run needs an install from `main`.
+  unset backend is a refusal (exit 2), not a guess.
 
 ## Install
 
@@ -47,9 +46,9 @@ The honest limits, before you choose:
 brew install pom11/micro-notify/micro-notify
 ```
 
-Homebrew installs the tagged release — currently `v0.1.0`, which has no file
-secret backend. On macOS that changes nothing. On Linux or in a container,
-install from a checkout of this repo instead:
+Homebrew installs the tagged release — from `v0.2.0` on, that tarball carries
+both secret backends, so the tap install works on macOS and on Linux. To run
+the unreleased `main` instead, install from a checkout of this repo:
 
 ```sh
 git clone https://github.com/pom11/micro-notify.git
@@ -662,14 +661,10 @@ second is not a roadmap.
 
 And the ones that are gaps, stated plainly:
 
-- **The released tag `v0.1.0` has no file secret backend.** `brew install` and the
-  release tarball give you the keychain only: no selection, no file path, just a
-  call to `/usr/bin/security`. So an installed release cannot run on Linux. The
-  file backend is on `main` until the next release.
 - **No container image is published.** The Docker examples in the operator docs
   need an image that you build and pin yourself.
 - **`mnotify --version` does not name the backend.** It prints a version string
-  (`mnotify 0.1.0` today, the same on the tag and on `main`). Read the backend
+  (`mnotify 0.2.0` today, the same on the tag and on `main`). Read the backend
   from `mnotify doctor`'s second check.
 - **Timeouts and retry counts are fixed in the code.** No setting changes them.
 - **The daily cap is not concurrency-safe** (see
@@ -716,11 +711,11 @@ as `skipped`; each `fail` prints a `fix:` hint naming the command or admin step.
 send nobody asked for would overstate what `doctor` proved.
 
 **Does `mnotify` run on Linux, or in a container?**
-Yes, from a `main` checkout, with the file backend named explicitly:
+Yes — the released `v0.2.0` (tap or tarball) and a `main` checkout alike, with
+the file backend named explicitly:
 `MICRO_NOTIFY_SECRETS=file` and a `MICRO_NOTIFY_SECRETS_DIR` the process can read
 (and write, if a command stores a secret or delegated mode refreshes a token).
-Set absolute `[paths]` you can write to. The released `v0.1.0` cannot: it has the
-keychain path and no selection at all. No image is published; you build it.
+Set absolute `[paths]` you can write to. No image is published; you build it.
 Login still needs a human with a browser for delegated mode.
 [`docs/ADMIN-SETUP.md`](docs/ADMIN-SETUP.md#linux--containers-file-secret-backend)
 has the mounts, and
