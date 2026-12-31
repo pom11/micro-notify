@@ -315,6 +315,18 @@ def test_post_card_retries_429_honouring_retry_after() -> None:
     assert delays == [7.0]
 
 
+def test_post_card_caps_a_huge_retry_after() -> None:
+    """A 429 with a huge Retry-After must not park the caller: 60 s cap, as Graph."""
+    result, seen, delays = _post(
+        {"a": 1},
+        [(429, {"Retry-After": "86400"}, {"err": "slow down"}), (202, {}, {})],
+    )
+
+    assert result.status == 202
+    assert len(seen) == 2
+    assert delays == [60.0]
+
+
 def test_post_card_retries_5xx_up_to_three_tries_then_fails() -> None:
     from micro_notify import RemoteError
 

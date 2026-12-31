@@ -22,7 +22,7 @@ from . import AuthError, RemoteError, UsageError
 from .config import Config, TeamTarget
 from . import secrets
 from . import delegation
-from .graph import GRAPH_BASE, GraphRemoteError
+from .graph import GRAPH_BASE, RETRY_AFTER_CAP_SECONDS, GraphRemoteError
 
 ADAPTIVE_CARD_CONTENT_TYPE = "application/vnd.microsoft.card.adaptive"
 ADAPTIVE_CARD_SCHEMA = "http://adaptivecards.io/schemas/adaptive-card.json"
@@ -251,11 +251,18 @@ class PostResult:
 
 
 def _retry_delay(response: httpx.Response, tries: int) -> float:
-    """Seconds to wait: honour Retry-After on 429, else linear backoff."""
+    """Seconds to wait: honour Retry-After on 429 (capped), else linear backoff.
+
+    The cap is the one the Graph path has always applied
+    (``RETRY_AFTER_CAP_SECONDS``): a remote that answers 429 with a huge
+    ``Retry-After`` must not park a synchronous caller for as long as it
+    likes. The retry still happens — it just never waits out more than a
+    minute per wait.
+    """
     if response.status_code == 429:
         header = response.headers.get("Retry-After", "")
         try:
-            return max(0.0, float(header))
+            return min(max(0.0, float(header)), RETRY_AFTER_CAP_SECONDS)
         except ValueError:
             return float(tries)
     return float(tries)

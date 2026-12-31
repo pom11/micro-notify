@@ -8,6 +8,14 @@ tap formula pins by `sha256` (see `packaging/README.md`).
 
 ## [Unreleased]
 
+### Fixed
+
+- Teams sends now cap a remote `Retry-After` wait at 60 s — the cap the
+  Graph mail path has always applied. A webhook or chat endpoint answering
+  429 with a huge `Retry-After` (an hour, a day) can no longer park a
+  synchronous caller for as long as it likes; the retry still happens, it
+  just never waits out more than a minute per wait.
+
 ## [0.2.0] - 2026-12-30
 
 First release that runs on Linux: the file secret backend from `main` ships

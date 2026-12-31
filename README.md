@@ -473,7 +473,7 @@ You cannot configure them, and there is no flag or config key that would.
 | Path | Timeout per attempt | Retries |
 | ---- | ------------------- | ------- |
 | Graph mail | 30 s | 429 and 5xx only, 3 attempts in total. `Retry-After` is honoured, each wait capped at 60 s; otherwise 1 s then 2 s. |
-| Teams webhook | 15 s | 429 and 5xx only, 3 attempts. `Retry-After` is honoured as sent — a long one is waited out in full; otherwise 1 s then 2 s. |
+| Teams webhook | 15 s | 429 and 5xx only, 3 attempts. `Retry-After` is honoured, each wait capped at 60 s — the same cap as the Graph mail path; otherwise 1 s then 2 s. |
 | Teams chat (Graph) | 30 s | as the webhook row |
 
 No other 4xx is retried, and transport failures (DNS, a refused connection, a reset)
