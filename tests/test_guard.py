@@ -176,14 +176,39 @@ MB_BYTES = 1024 * 1024
 
 
 def test_attachment_at_the_limit_is_allowed(config: Config) -> None:
-    """Exactly max_attach_mb total bytes still sends — the cap is a maximum."""
+    """Encoded total exactly at max_attach_mb still sends — the cap is a maximum.
+
+    The cap counts base64-encoded bytes (what Graph's request body carries), so
+    the raw file that fills it exactly is 3/4 of the cap.
+    """
+    verdict = check(
+        config,
+        recipients=["someone@example.com"],
+        attachments=[
+            Attachment(
+                "report.pdf", MB_BYTES * config.limits.max_attach_mb * 3 // 4
+            )
+        ],
+    )
+
+    assert verdict.status == OK
+
+
+def test_attachment_that_only_fits_raw_is_refused_once_encoded(
+    config: Config
+) -> None:
+    """A raw 3 MiB file is ~4 MiB base64 — over the cap, and over Graph's
+    ~3.75 MB ceiling. Counting raw bytes let it through to a remote 413;
+    the guard must refuse it locally with exit 3."""
     verdict = check(
         config,
         recipients=["someone@example.com"],
         attachments=[Attachment("report.pdf", MB_BYTES * config.limits.max_attach_mb)],
     )
 
-    assert verdict.status == OK
+    assert verdict.status == REFUSED
+    assert verdict.exit_code == EXIT_GUARD
+    assert "report.pdf" in verdict.reason
 
 
 def test_attachment_one_byte_over_the_limit_refuses_with_exit_3(config: Config) -> None:

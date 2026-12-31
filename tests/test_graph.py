@@ -264,17 +264,20 @@ class TestAttachmentTotalCap:
     before any network call."""
 
     def test_total_exactly_at_the_cap_is_allowed(self) -> None:
+        # 75 raw bytes encode to exactly 100 — the cap is a maximum,
+        # counted after base64 (what the request body actually carries).
         payload = graph.build_send_payload(
             to=["alice@example.com"],
             subject="hi",
             body="body",
-            attachments=[graph.Attachment(name="a.bin", bytes=b"x" * 100)],
+            attachments=[graph.Attachment(name="a.bin", bytes=b"x" * 75)],
             max_total_attach_bytes=100,
         )
 
-        assert payload["message"]["attachments"][0]["size"] == 100
+        assert payload["message"]["attachments"][0]["size"] == 75
 
     def test_total_one_byte_over_the_cap_is_refused_as_exit_3(self) -> None:
+        # 60 + 41 raw bytes encode to 80 + 56 = 136 — over a cap of 100.
         attachments = [
             graph.Attachment(name="a.bin", bytes=b"x" * 60),
             graph.Attachment(name="b.bin", bytes=b"y" * 41),
@@ -291,7 +294,23 @@ class TestAttachmentTotalCap:
 
         assert excinfo.value.exit_code == EXIT_GUARD
         # The message names the sizes so the operator can act, without content.
-        assert "101" in excinfo.value.message
+        assert "136" in excinfo.value.message
+        assert "100" in excinfo.value.message
+
+    def test_raw_total_under_the_cap_but_over_once_encoded_is_refused(self) -> None:
+        # 80 raw bytes look legal under a cap of 100 but encode to 108;
+        # shipping them is exactly how a guard-legal send died remotely.
+        with pytest.raises(GuardRefusal) as excinfo:
+            graph.build_send_payload(
+                to=["alice@example.com"],
+                subject="hi",
+                body="body",
+                attachments=[graph.Attachment(name="a.bin", bytes=b"x" * 80)],
+                max_total_attach_bytes=100,
+            )
+
+        assert excinfo.value.exit_code == EXIT_GUARD
+        assert "108" in excinfo.value.message
         assert "100" in excinfo.value.message
 
 

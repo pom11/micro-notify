@@ -15,6 +15,13 @@ tap formula pins by `sha256` (see `packaging/README.md`).
   429 with a huge `Retry-After` (an hour, a day) can no longer park a
   synchronous caller for as long as it likes; the retry still happens, it
   just never waits out more than a minute per wait.
+- `limits.max_attach_mb` now counts the base64-encoded attachment size —
+  the bytes the Graph request body actually carries — instead of raw file
+  bytes. Before, a guard-legal attachment grew ~4/3 under encoding and the
+  send died as a remote Graph error near the ~3.75 MB body ceiling; now
+  anything that passes the local guardrail fits the wire it will travel on,
+  and anything that would not is refused locally with exit 3. Practical
+  effect: a raw file fills the default 3 MB cap at 2.25 MB.
 
 ## [0.2.0] - 2026-12-30
 

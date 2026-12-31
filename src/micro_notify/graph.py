@@ -73,11 +73,16 @@ def build_send_payload(
     max_total_attach_bytes: int | None = None,
 ) -> dict:
     attachments = attachments or []
-    total = sum(len(a.bytes) for a in attachments)
+    # The cap counts base64-encoded bytes — what the request body actually
+    # carries (see guard.BYTES_PER_MB). A raw-byte total that passes here but
+    # inflates past the cap under encoding is how a guard-legal send used to
+    # die as a remote 413.
+    encoded = [base64.b64encode(a.bytes).decode("ascii") for a in attachments]
+    total = sum(len(e) for e in encoded)
     if max_total_attach_bytes is not None and total > max_total_attach_bytes:
         raise GuardRefusal(
-            f"{ATTACH_CAP_EXCEEDS}: {total} bytes exceeds the limit of "
-            f"{max_total_attach_bytes} bytes"
+            f"{ATTACH_CAP_EXCEEDS}: {total} bytes base64-encoded exceeds the "
+            f"limit of {max_total_attach_bytes} bytes"
         )
 
     message: dict = {
@@ -96,10 +101,10 @@ def build_send_payload(
             {
                 "@odata.type": "#microsoft.graph.fileAttachment",
                 "name": a.name,
-                "contentBytes": base64.b64encode(a.bytes).decode("ascii"),
+                "contentBytes": content,
                 "size": len(a.bytes),
             }
-            for a in attachments
+            for a, content in zip(attachments, encoded)
         ]
     return {"message": message, "saveToSentItems": True}
 

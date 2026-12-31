@@ -37,9 +37,23 @@ OK = "ok"
 REFUSED = "refused"
 CAP_REACHED = "cap_reached"
 
-# limits.max_attach_mb is counted in binary megabytes (MiB) — the unit the
-# Graph fileAttachment guidance uses for the ~3.75 MB request body ceiling.
+# limits.max_attach_mb counts the bytes that actually travel: the
+# base64-encoded contentBytes of the Graph fileAttachment, not the raw file.
+# A raw-byte cap is inflated ~4/3 by encoding, so a guard-legal attachment
+# would sail past the local guard and die as a remote 413 near the ~3.75 MB
+# request-body ceiling Graph's fileAttachment guidance names. Counting the
+# encoded size keeps the local exit-3 refusal honest at the boundary.
+# Unit is binary megabytes (MiB), the unit that guidance uses.
 BYTES_PER_MB = 1024 * 1024
+
+
+def encoded_attach_bytes(size_bytes: int) -> int:
+    """Base64 length ``size_bytes`` encodes to: 4 chars per 3 bytes, padded.
+
+    Exactly what ``base64.b64encode`` emits, so the guard's arithmetic and the
+    payload builder's real encoding can never disagree.
+    """
+    return 4 * ((size_bytes + 2) // 3)
 
 
 def utc_today() -> str:
@@ -152,8 +166,9 @@ def check(
     ``recipients`` are the mail ``to`` addresses, ``cc``/``bcc`` the carbon
     copies, ``dm_recipients`` the Teams DM UPNs. Every one of them must match
     the allowlist, the combined per-message recipient count must fit
-    ``limits.max_recipients``, the combined ``attachments`` size must fit
-    ``limits.max_attach_mb``, and today's counter must be below
+    ``limits.max_recipients``, the combined base64-encoded ``attachments``
+    size must fit ``limits.max_attach_mb`` (the cap counts encoded bytes —
+    what Graph's request body carries), and today's counter must be below
     ``limits.daily_max``.
 
     Content refusals are evaluated before the daily cap so a message that
@@ -172,14 +187,14 @@ def check(
         )
 
     max_attach_bytes = config.limits.max_attach_mb * BYTES_PER_MB
-    total_attach_bytes = sum(a.size_bytes for a in attachments)
+    total_attach_bytes = sum(encoded_attach_bytes(a.size_bytes) for a in attachments)
     if total_attach_bytes > max_attach_bytes:
         names = ", ".join(a.name for a in attachments) or "(none)"
         return Verdict(
             REFUSED,
-            f"attachments total {total_attach_bytes} bytes over {names}; "
+            f"attachments total {total_attach_bytes} bytes base64-encoded over {names}; "
             f"limits.max_attach_mb={config.limits.max_attach_mb} "
-            f"({max_attach_bytes} bytes)",
+            f"({max_attach_bytes} bytes, counted after encoding)",
         )
 
     today = utc_today()
@@ -304,6 +319,7 @@ __all__ = [
     "Attachment",
     "Verdict",
     "check",
+    "encoded_attach_bytes",
     "ensure_writable",
     "record_send",
     "utc_today",
