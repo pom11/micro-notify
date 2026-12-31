@@ -8,6 +8,8 @@ tap formula pins by `sha256` (see `packaging/README.md`).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-31
+
 ### Fixed
 
 - Teams sends now cap a remote `Retry-After` wait at 60 s — the cap the

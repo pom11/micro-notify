@@ -665,7 +665,7 @@ And the ones that are gaps, stated plainly:
 - **No container image is published.** The Docker examples in the operator docs
   need an image that you build and pin yourself.
 - **`mnotify --version` does not name the backend.** It prints a version string
-  (`mnotify 0.2.0` today, the same on the tag and on `main`). Read the backend
+  (`mnotify 0.2.1` today, the same on the tag and on `main`). Read the backend
   from `mnotify doctor`'s second check.
 - **Timeouts and retry counts are fixed in the code.** No setting changes them.
 - **The daily cap is not concurrency-safe** (see
@@ -712,7 +712,7 @@ as `skipped`; each `fail` prints a `fix:` hint naming the command or admin step.
 send nobody asked for would overstate what `doctor` proved.
 
 **Does `mnotify` run on Linux, or in a container?**
-Yes — the released `v0.2.0` (tap or tarball) and a `main` checkout alike, with
+Yes — the released `v0.2.1` (tap or tarball) and a `main` checkout alike, with
 the file backend named explicitly:
 `MICRO_NOTIFY_SECRETS=file` and a `MICRO_NOTIFY_SECRETS_DIR` the process can read
 (and write, if a command stores a secret or delegated mode refreshes a token).
