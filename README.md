@@ -31,7 +31,8 @@ source. Where secrets go is a choice you make —
 The honest limits, before you choose:
 
 - **No files in Teams.** Attachments are email-only (`mnotify mail send --attach`,
-  total capped by `limits.max_attach_mb`, default 3 MB). `mnotify teams send` has no
+  total capped by `limits.max_attach_mb`, default 3 MB, counted after the
+  base64 encoding Graph's request body uses). `mnotify teams send` has no
   attach flag — put a big file behind a `--link` button instead.
 - **A DM needs a webhook** (the one shared DM workflow) **or** a delegated `chat`
   target; there is no bot-DM path that skips both.
@@ -343,7 +344,7 @@ Everything else that is enforced, always before any network call (§3.3):
 | ------------------------------ | ------- | ------------------------------------------- |
 | `allow.domains` / `allow.addresses` | empty   | exit **3**, recipient named in the message |
 | `limits.max_recipients`        | 20      | exit **3** (to + cc + bcc + DM recipients)   |
-| `limits.max_attach_mb`         | 3       | exit **3** (total across all attachments)    |
+| `limits.max_attach_mb`         | 3       | exit **3** (total across all attachments, counted after base64 encoding)    |
 | `limits.daily_max`             | 200     | exit **6** (counter keyed by UTC date)       |
 
 Each limit is validated as an integer ≥ 1; a zero, a negative, or a non-integer
@@ -473,7 +474,7 @@ You cannot configure them, and there is no flag or config key that would.
 | Path | Timeout per attempt | Retries |
 | ---- | ------------------- | ------- |
 | Graph mail | 30 s | 429 and 5xx only, 3 attempts in total. `Retry-After` is honoured, each wait capped at 60 s; otherwise 1 s then 2 s. |
-| Teams webhook | 15 s | 429 and 5xx only, 3 attempts. `Retry-After` is honoured as sent — a long one is waited out in full; otherwise 1 s then 2 s. |
+| Teams webhook | 15 s | 429 and 5xx only, 3 attempts. `Retry-After` is honoured, each wait capped at 60 s — the same cap as the Graph mail path; otherwise 1 s then 2 s. |
 | Teams chat (Graph) | 30 s | as the webhook row |
 
 No other 4xx is retried, and transport failures (DNS, a refused connection, a reset)
@@ -729,7 +730,9 @@ rather than guessing: set `MICRO_NOTIFY_SECRETS=keychain` (macOS) or `file` plus
 
 **Can I attach a file to a Teams message?**
 No. Attachments are **email-only** (`mnotify mail send --attach`, total capped by
-`limits.max_attach_mb`, default 3 MB, refused with exit 3 above it). A Teams
+`limits.max_attach_mb`, default 3 MB, refused with exit 3 above it — the cap
+counts the base64-encoded size, so a raw file fills it at 3/4 of the MiB
+value). A Teams
 message carries a card; the card's place for a big file is a `--link URL
 --link-title "Report"` button pointing at a share.
 
