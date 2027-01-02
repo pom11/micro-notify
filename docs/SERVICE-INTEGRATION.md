@@ -211,10 +211,11 @@ treat a gateclerk timeout as an unknown outcome, not as a clean failure.
   60 s each. Budget roughly 210 s worst case and use **300 s** for the exec
   timeout. Token acquisition may add its own network time before the POST.
 * **Teams webhook:** 15-second timeout per attempt, up to three attempts, with
-  linear 1 s/2 s backoff (a 429 `Retry-After` is honoured as sent). A **120 s**
-  exec timeout is ample for the normal envelope.
+  linear 1 s/2 s backoff, or a 429 `Retry-After` capped at 60 s each. Budget
+  roughly 165 s worst case and use **240 s** for the exec timeout.
 * **Teams chat:** a Graph request with a 30-second timeout and up to three
-  attempts; use the same **120 s** budget.
+  attempts, or a 429 `Retry-After` capped at 60 s each. Budget roughly 210 s
+  worst case and use **300 s** for the exec timeout.
 
 If gateclerk kills mnotify first, gateclerk owns an ambiguous result. That is
 strictly worse than letting mnotify finish and report exit 5 or 0.

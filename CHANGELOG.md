@@ -8,6 +8,28 @@ tap formula pins by `sha256` (see `packaging/README.md`).
 
 ## [Unreleased]
 
+### Fixed
+
+- `docs/SERVICE-INTEGRATION.md` no longer tells a caller that a Teams webhook
+  429 `Retry-After` "is honoured as sent". Nothing has honoured one uncapped
+  since 0.2.1 capped both Teams paths at the 60 s per-wait ceiling the Graph
+  mail path has always applied; the sentence is the last trace of the old
+  policy in the caller-facing contract.
+- The same section's recommended exec timeouts are recomputed from the shipped
+  retry constants. The old 120 s budget predated the cap and was smaller than
+  the wait it now has to cover: a caller that sized itself to it would kill
+  mnotify mid-retry and own an ambiguous outcome, which is the failure the
+  section exists to prevent. Current budgets: 240 s for the Teams webhook path
+  (165 s worst case), 300 s for mail and Teams chat (210 s worst case).
+
+### Added
+
+- Anti-drift tests that derive the documented worst-case and exec-timeout
+  numbers from `MAX_TRIES` and `RETRY_AFTER_CAP_SECONDS`, refuse the
+  uncapped-`Retry-After` wording, and check that the webhook and Graph paths
+  still agree on both constants. A future change to either constant now has to
+  land in the caller contract in the same commit.
+
 ## [0.2.1] - 2026-12-31
 
 ### Fixed
