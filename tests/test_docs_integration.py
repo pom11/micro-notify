@@ -24,6 +24,18 @@ from micro_notify import (
     EXIT_REMOTE,
     EXIT_USAGE,
 )
+from micro_notify import graph as graph_module
+from micro_notify import teams as teams_module
+
+# The retry budget every path pays. `teams` imports the cap from `graph`, so
+# one constant governs both; the attempt count is declared twice and has to
+# agree, or a caller sized for one path would be short on the other.
+MAX_TRIES = graph_module.MAX_TRIES
+RETRY_AFTER_CAP_SECONDS = graph_module.RETRY_AFTER_CAP_SECONDS
+
+# The document spells the attempt count out, so it has to follow the constant.
+_NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}
+ATTEMPT_WORD = _NUMBER_WORDS[MAX_TRIES]
 
 DOC = Path(__file__).resolve().parents[1] / "docs" / "SERVICE-INTEGRATION.md"
 
@@ -160,3 +172,101 @@ def test_the_retry_table_covers_every_public_exit_code() -> None:
     text = DOC.read_text(encoding="utf-8")
 
     assert PUBLIC_EXIT_CODES <= _cited_exit_codes(text)
+
+
+# --- Timeout guidance is a caller contract, so its arithmetic is pinned ------
+# Two send paths used to be documented as honouring `Retry-After` "as sent",
+# which stopped being true the moment both paths adopted Graph's 60 s cap. The
+# budgets below are what a caller sizes its own exec timeout by, so they are
+# derived from the shipped constants rather than restated from memory.
+TIMEOUT_SECTION = re.compile(
+    r"^### Timeout guidance\s*$(.*?)(?=^## |\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+TIMEOUT_BULLET = re.compile(
+    r"^\*\s+\*\*(?P<name>[^*]+):\*\*\s+(?P<body>.*?)(?=^\*\s+\*\*|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+PER_ATTEMPT_SECONDS = re.compile(r"(\d+)-second\s+(?:\w+\s+)?timeout")
+EXEC_TIMEOUT = re.compile(r"use \*\*(\d+) s\*\* for the exec timeout")
+WORST_CASE = re.compile(r"roughly (\d+) s worst case")
+STALE_UNCAPPED = re.compile(r"Retry-After`? is honoured as sent", re.IGNORECASE)
+
+
+def _timeout_bullets() -> dict[str, str]:
+    text = DOC.read_text(encoding="utf-8")
+    section = TIMEOUT_SECTION.search(text)
+    assert section is not None, "the '### Timeout guidance' section disappeared"
+    return {
+        match.group("name").strip(): " ".join(match.group("body").split())
+        for match in TIMEOUT_BULLET.finditer(section.group(1))
+    }
+
+
+def test_both_send_paths_agree_on_the_retry_budget() -> None:
+    """The document gives one budget story, so both paths must share a budget."""
+    assert teams_module.MAX_TRIES == MAX_TRIES, (
+        f"teams allows {teams_module.MAX_TRIES} attempts but the documented "
+        f"budget assumes {MAX_TRIES}"
+    )
+    assert teams_module.RETRY_AFTER_CAP_SECONDS == RETRY_AFTER_CAP_SECONDS
+
+
+def test_timeout_guidance_never_resurrects_the_uncapped_retry_after() -> None:
+    """No path may be documented as waiting out a `Retry-After` in full."""
+    offenders = [name for name, body in _timeout_bullets().items() if STALE_UNCAPPED.search(body)]
+
+    assert not offenders, (
+        "documented as honouring Retry-After uncapped, but every send path "
+        f"caps each wait at {RETRY_AFTER_CAP_SECONDS:g} s: {', '.join(offenders)}"
+    )
+
+
+def test_each_documented_budget_covers_the_shipped_retry_constants() -> None:
+    """Each bullet's worst case must be attempts x timeout + the capped waits.
+
+    The numbers are recomputed from `MAX_TRIES` and
+    `RETRY_AFTER_CAP_SECONDS`, so a change to either has to land here too —
+    this is the drift that left the Teams budgets below a wait they could not
+    actually fit.
+    """
+    bullets = _timeout_bullets()
+    assert set(bullets) == {"Mail", "Teams webhook", "Teams chat"}, (
+        "the Timeout guidance bullets changed shape; the budget pin needs to "
+        f"follow: {sorted(bullets)}"
+    )
+
+    for name, body in bullets.items():
+        assert f"capped at {RETRY_AFTER_CAP_SECONDS:g} s" in body, (
+            f"{name}: the bullet must name the {RETRY_AFTER_CAP_SECONDS:g} s "
+            "cap the code applies"
+        )
+        assert f"up to {ATTEMPT_WORD} attempts" in body, (
+            f"{name}: the bullet must state the {ATTEMPT_WORD} "
+            f"({MAX_TRIES}) attempts the code allows"
+        )
+
+        per_attempt = PER_ATTEMPT_SECONDS.search(body)
+        worst = WORST_CASE.search(body)
+        exec_timeout = EXEC_TIMEOUT.search(body)
+        assert per_attempt and worst and exec_timeout, (
+            f"{name}: expected a '<n>-second timeout', a 'roughly <n> s worst "
+            "case' and a 'use **<n> s** for the exec timeout' clause"
+        )
+
+        # A capped budget cannot exceed the cap, so the worst case is exactly
+        # every attempt plus every wait at the cap.
+        expected = MAX_TRIES * int(per_attempt.group(1)) + (MAX_TRIES - 1) * int(
+            RETRY_AFTER_CAP_SECONDS
+        )
+        assert int(worst.group(1)) == expected, (
+            f"{name}: says {worst.group(1)} s worst case, the shipped constants "
+            f"give {expected} s ({MAX_TRIES} attempts x "
+            f"{per_attempt.group(1)} s + {MAX_TRIES - 1} x "
+            f"{RETRY_AFTER_CAP_SECONDS:g} s waits)"
+        )
+        assert int(exec_timeout.group(1)) > expected, (
+            f"{name}: recommends a {exec_timeout.group(1)} s exec timeout for a "
+            f"{expected} s worst case — the caller would own an ambiguous "
+            "outcome on a slow retry"
+        )
